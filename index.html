@@ -2,16 +2,16 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Baseplate</title>
-<meta name="claude:search" content="A blank 3D baseplate for VR headsets with Gorilla Tag style arm locomotion. You play as Tinky Tank and push off the ground with your real hands to move. VR only.">
+<title>Night Relay</title>
+<meta name="claude:search" content="Night Relay, a VR horror game with Gorilla Tag style arm locomotion. Collect eight glowing valves around a foggy, abandoned radio station and bring them to the mast while the Listener hunts you by sound. VR headsets only.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:dark;--ink:#fff;--deep:#16202b;--gold:#fff}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
-body{margin:0;overflow:hidden;background:#8fc4ea;color:var(--ink);font:600 17px/1.45 system-ui,sans-serif}
+body{margin:0;overflow:hidden;background:#0b1118;color:var(--ink);font:600 17px/1.45 system-ui,sans-serif}
 canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
-#menu{position:fixed;inset:0;overflow:auto;display:flex;align-items:flex-end;padding:clamp(20px,5vw,64px);background:linear-gradient(80deg,#16202be6 30%,#16202b00 75%)}
+#menu{position:fixed;inset:0;overflow:auto;display:flex;align-items:flex-end;padding:clamp(20px,5vw,64px);background:linear-gradient(80deg,#0b1118e6 30%,#0b111800 75%)}
 #menu>div{max-width:420px;margin-top:auto}
 h1{font:700 40px/1.05 system-ui,sans-serif;margin:0 0 14px;color:var(--gold);text-wrap:balance}
 p{margin:0 0 16px}
@@ -27,8 +27,9 @@ button:focus-visible{outline:3px solid #fff;outline-offset:3px}
 <body>
 <canvas id="c"></canvas>
 <div id="menu"><div>
-  <h1>Baseplate</h1>
-  <dl><dt>Arms</dt><dd>Push off the ground and walls to move</dd><dt>Right stick</dt><dd>Turn</dd><dt>A or X</dt><dd>Back to the start</dd></dl>
+  <h1>Night Relay</h1>
+  <p>The radio station went quiet. Find 8 glowing valves, bring them back to the mast, and don’t let the Listener hear you.</p>
+  <dl><dt>Arms</dt><dd>Push off the ground and walls to move</dd><dt>Right stick</dt><dd>Turn</dd><dt>A or X</dt><dd>Start or try again</dd><dt>Stay quiet</dt><dd>Hard hand slams carry far. Gentle pushes don’t</dd></dl>
   <button id="vr" disabled>Enter VR</button>
   <p id="note">Loading…</p>
   <p id="credit">Player model: <a href="https://sketchfab.com/3d-models/tinky-tankslendytubbies-2-913c355f8c5046e48f49a9ba8f11df72">Tinky Tank (Slendytubbies 2)</a> by MatiasH290, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></p>
@@ -37,10 +38,11 @@ button:focus-visible{outline:3px solid #fff;outline-offset:3px}
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js"}}</script>
 <script type="module">
 const $ = id => document.getElementById(id);
-let THREE, gltf;
+let THREE, gltf, mergeGeometries;
 try {
   THREE = await import('three');
   const { GLTFLoader } = await import('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/loaders/GLTFLoader.js');
+  ({ mergeGeometries } = await import('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/utils/BufferGeometryUtils.js'));
   gltf = await new GLTFLoader().loadAsync('models/tinky-tank.glb');
 } catch (e) { $('note').textContent = 'Could not load the game. Check your connection and reload.'; throw e; }
 
@@ -56,6 +58,10 @@ const T = {
   velocityWindow: 0.08,   // seconds of motion averaged for the launch
   grip: 0.1,              // m/s a hand can pull away before it lets go
   bodyScale: 0.345,       // size of the player model
+  valves: 8,              // how many to collect
+  noise: 2.2,             // metres a hand slam carries, per m/s of slam speed
+  wander: 1.1, search: 2.1, chase: 2.7, chasePerValve: 0.08,   // Listener speeds, m/s
+  sight: 7,               // how far the Listener can see, metres
 };
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -67,44 +73,77 @@ const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.xr.enabled = true;
 const scene = new THREE.Scene();
-scene.background = new THREE.Color('#8fc4ea');
+scene.background = new THREE.Color('#0d151d');
+scene.fog = new THREE.Fog('#0d151d', 3, 26);
 const camera = new THREE.PerspectiveCamera(80, 1, 0.04, 200);
 const rig = new THREE.Group();
 rig.add(camera); scene.add(rig);
 
-scene.add(new THREE.HemisphereLight('#ffffff', '#9aa3ad', 2.2));
-const sun = new THREE.DirectionalLight('#ffffff', 1.6);
-sun.position.set(-3, 6, 4);
-scene.add(sun);
+const skylight = new THREE.HemisphereLight('#7f9fc0', '#1c2420', .9);
+const moon = new THREE.DirectionalLight('#a9c4e6', .7);
+moon.position.set(-3, 6, 4);
+const lamp = new THREE.SpotLight('#ffe9c4', 9, 26, .5, .7, 1);         // worn on the player's head
+scene.add(skylight, moon, lamp, lamp.target);
 
 const mat = c => new THREE.MeshLambertMaterial({ color: c, flatShading: true });
 /* ---------- World: every solid is one shape, used for both drawing and collision ---------- */
-const solids = [];
+const solids = [], level = new THREE.Group();
+scene.add(level);
 function solid(kind, a, material, pos, rot = [0, 0, 0]) {
   const geo = kind === 'box' ? new THREE.BoxGeometry(...a) : new THREE.CylinderGeometry(a[0], a[0], a[1], 14);
   const m = new THREE.Mesh(geo, material);
   m.position.set(...pos); m.rotation.set(...rot, 'YXZ');
-  scene.add(m);
+  level.add(m);
   const h = kind === 'box' ? V(a[0] / 2, a[1] / 2, a[2] / 2) : V(a[0], a[1] / 2, 0);
   solids.push({ kind, h, c: m.position.clone(), qi: m.quaternion.clone().invert(), R: h.length() });
 }
 const box = (size, m, pos, rot) => solid('box', size, m, pos, rot);
 const cyl = (r, h, m, pos, rot) => solid('cyl', [r, h], m, pos, rot);
 
-// The baseplate: 100 x 100 m, top at y = 0. Add your own solids below it, for example:
-//   box([4, 2, 4], mat('#c0504d'), [0, 1, 0]);       size, material, centre, optional rotation
-//   cyl(0.6, 6, mat('#7a5230'), [5, 3, 0]);          radius, height, material, centre
-box([100, 1, 100], mat('#8b9199'), [0, -.5, 0]);
-{ // 1 m grid drawn on top of the plate
-  const c = document.createElement('canvas'); c.width = c.height = 128;
+/* ---------- Level: a 96 x 96 m radio station. Everything made with box() or cyl() is solid and climbable ----------
+   box([w, h, d], material, [x, y, z], [rx, ry, rz])     cyl(radius, height, material, [x, y, z], [rx, ry, rz])
+   Positions are the centre of the shape, y = 0 is the ground. */
+const M = { soil: mat('#2b332c'), wall: mat('#59605f'), roof: mat('#3b3335'), steel: mat('#6d4a3a'), rust: mat('#7c4128'), teal: mat('#2f5a5c'), bark: mat('#3a332e'), crate: mat('#6b563a'), dark: mat('#23282b') };
+let seed = 11;
+const rnd = (a = 0, b = 1) => { seed = (seed * 16807) % 2147483647; return a + (b - a) * seed / 2147483647; };
+const spots = [];                                     // where valves can appear
+
+box([100, 1, 100], M.soil, [0, -.5, 0]);
+{
+  const c = document.createElement('canvas'); c.width = c.height = 256;
   const g = c.getContext('2d');
-  g.fillStyle = '#9aa0a8'; g.fillRect(0, 0, 128, 128);
-  g.strokeStyle = '#5d646d'; g.lineWidth = 4; g.strokeRect(0, 0, 128, 128);
+  g.fillStyle = '#3a443a'; g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 2600; i++) { g.fillStyle = ['#2c352d', '#47523f', '#515a48', '#333b36'][i % 4]; g.fillRect(rnd(0, 256), rnd(0, 256), rnd(1, 4), rnd(1, 7)); }
   const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(100, 100); t.anisotropy = 8;
+  t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(32, 32); t.anisotropy = 8;
   const top = new THREE.Mesh(new THREE.PlaneGeometry(100, 100).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ map: t }));
-  top.position.y = .004;
-  scene.add(top);
+  top.position.y = .004; scene.add(top);
+}
+for (let i = 0; i < 4; i++) box([98, 4.5, 1], M.wall, [[0, 2.2, 48.5], [0, 2.2, -48.5], [48.5, 2.2, 0], [-48.5, 2.2, 0]][i], [0, i < 2 ? 0 : Math.PI / 2, 0]);
+
+// the mast, with a console at its foot
+for (const [x, z] of [[-1.6, -1.6], [1.6, -1.6], [-1.6, 1.6], [1.6, 1.6]]) cyl(.16, 18, M.steel, [x, 9, z]);
+for (let y = 3; y < 18; y += 3.6) for (const [x, z, a] of [[0, 1.6, 0], [0, -1.6, 0], [1.6, 0, 1], [-1.6, 0, 1]]) box([3.3, .16, .16], M.steel, [x, y, z], [0, a * Math.PI / 2, 0]);
+box([3.6, .2, 3.6], M.rust, [0, 6.8, 0]); box([3.6, .2, 3.6], M.rust, [0, 18, 0]);
+box([1.1, .8, .5], M.teal, [0, .4, 2.6]);
+
+function hut(x, z, a, m) {                            // a doorway at each end, so there is always a second way out
+  const put = (size, mm, lx, y, lz) => box(size, mm, [x + Math.cos(a) * lx + Math.sin(a) * lz, y, z - Math.sin(a) * lx + Math.cos(a) * lz], [0, a, 0]);
+  for (const s of [-1, 1]) { put([.25, 2.7, 6], m, s * 2.5, 1.35, 0); for (const t of [-1, 1]) put([1.6, 2.7, .25], m, s * 1.7, 1.35, t * 3); }
+  put([5.6, .25, 6.6], M.roof, 0, 2.8, 0);
+  put([1.2, .7, .7], M.crate, 1.6, .35, 0);
+  spots.push([x + Math.cos(a) * 1.6, .95, z - Math.sin(a) * 1.6]);
+}
+hut(-20, 14, .3, M.wall); hut(22, 20, 1.9, M.wall); hut(-30, -20, 1.2, M.teal); hut(18, -26, -.4, M.wall); hut(36, -6, .9, M.teal);
+for (const [x, z, a, m] of [[-10, 26, .4, M.rust], [-7.6, 20, 1.7, M.teal], [12, 6, .2, M.rust], [30, 34, 1, M.teal], [-36, 2, .1, M.rust], [-14, -8, 1.3, M.teal], [4, -20, .6, M.rust], [-8, -36, 1.5, M.rust], [34, -34, .3, M.teal]]) {
+  box([2.4, 2.4, 6], m, [x, 1.2, z], [0, a, 0]);      // cargo containers, too tall for the Listener to reach over
+  box([1, 1, 1], M.crate, [x + Math.cos(a) * 1.9, .5, z - Math.sin(a) * 1.9], [0, a + .3, 0]);
+  spots.push([x + Math.cos(a) * 1.9, 1.25, z - Math.sin(a) * 1.9]);
+}
+for (const [x, z] of [[-38, 34], [40, 12], [-42, -38]]) {               // water tanks
+  cyl(2.2, 3, M.rust, [x, 5, z]);
+  for (const [i, j] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) cyl(.14, 3.6, M.steel, [x + i * 1.4, 1.8, z + j * 1.4]);
+  spots.push([x, .5, z]);
 }
 
 /* ---------- Collision: signed distance to the nearest solid ---------- */
@@ -152,11 +191,29 @@ function sweep(from, delta, r, out, n) {
   return false;
 }
 
+const SPAWN = V(0, 1, 38);
+{ // dead trees wherever there is room
+  const p = V();
+  for (let n = 0, i = 0; n < 60 && i < 400; i++) {
+    p.set(rnd(-45, 45), 1.5, rnd(-45, 45));
+    if (dist(p) < 1.45 || p.distanceTo(SPAWN) < 5 || spots.some(q => Math.hypot(q[0] - p.x, q[2] - p.z) < 2)) continue;
+    const h = rnd(5, 9), r0 = rnd(.16, .34);
+    cyl(r0, h, M.bark, [p.x, h / 2 - .1, p.z], [rnd(-.08, .08), rnd(0, 6), 0]);
+    for (let b = 0; b < 3; b++) { const a = rnd(0, 6.28), l = rnd(1.2, 2.4), y = rnd(2.8, h - .8); cyl(r0 * .4, l, M.bark, [p.x + Math.sin(a) * l * .4, y + l * .25, p.z + Math.cos(a) * l * .4], [.95, a, 0]); }
+    n++;
+  }
+}
+for (const m of new Set(level.children.map(o => o.material))) {          // one draw call per material
+  const parts = level.children.filter(o => o.material === m);
+  parts.forEach(o => { o.updateMatrix(); o.geometry.applyMatrix4(o.matrix); });
+  scene.add(new THREE.Mesh(mergeGeometries(parts.map(o => o.geometry)), m));
+}
+level.clear();
+
 /* ---------- Player ---------- */
 const pos = V(), vel = V();        // rig origin and velocity
 let yaw = 0;                       // rig yaw (snap turn in VR)
 const headLocal = V(), head = V();
-const SPAWN = V(0, 1, 0);
 const makeHand = side => ({ side, local: V(), cur: V(), last: V(), n: V(0, 1, 0), touch: false, was: false, hit: V(), speed: 0 });
 const hands = [makeHand(-1), makeHand(1)];
 let history = [], grounded = false;
@@ -328,16 +385,232 @@ function drawBody(dt) {
 }
 function showMenu() {                                 // model in its own pose, seen from the front
   for (const [b, p, q] of rest) { b.position.copy(p); b.quaternion.copy(q); b.scale.setScalar(1); }
-  body.position.set(0, 0, 0); body.rotation.set(0, 0, 0);
+  body.position.set(0, 0, 38); body.rotation.set(0, 0, 0);
   rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0);
-  camera.position.set(-.55, .5, -1.5); camera.lookAt(.3, .36, 0);
+  camera.position.set(-.55, .5, 36.5); camera.lookAt(.3, .36, 38);
+  lamp.position.set(-1.5, 1.6, 35.5); lamp.target.position.set(0, .3, 38);
+  panel.visible = wrist.visible = false;
   $('menu').hidden = false;
 }
 
-function buzz(h, speed) {                             // controller rumble when a hand lands
-  if (speed > .5) h.pad?.hapticActuators?.[0]?.pulse?.(clamp(speed / 8, .1, 1), 40);
+const pulse = (h, v, ms) => h.pad?.hapticActuators?.[0]?.pulse?.(v, ms);
+function buzz(h, speed) {                             // a hand landed: rumble, and make noise
+  if (speed > .5) pulse(h, clamp(speed / 8, .1, 1), 40);
+  if (state === 'play' && speed > 1) makeNoise(h.last, speed * T.noise);
 }
-function restart() { yaw = 0; setHead(SPAWN); }
+
+/* ---------- Valves and the mast ---------- */
+const glow = new THREE.MeshBasicMaterial({ color: '#ffb347' }), glass = new THREE.MeshLambertMaterial({ color: '#ffd9a0', emissive: '#ff8a1f', emissiveIntensity: .7, transparent: true, opacity: .55 });
+const haloTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'), f = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  f.addColorStop(0, '#ffffffcc'); f.addColorStop(.3, '#ffffff44'); f.addColorStop(1, '#ffffff00');
+  g.fillStyle = f; g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+})();
+const halo = (color, size) => { const o = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloTex, color, blending: THREE.AdditiveBlending, depthWrite: false })); o.scale.setScalar(size); return o; };
+const valves = Array.from({ length: T.valves }, () => {
+  const g = new THREE.Group();
+  const bulb = new THREE.Mesh(new THREE.CapsuleGeometry(.06, .12, 4, 10), glass), wire = new THREE.Mesh(new THREE.CylinderGeometry(.012, .012, .14, 6), glow), base = new THREE.Mesh(new THREE.CylinderGeometry(.055, .05, .06, 10), M.dark);
+  base.position.y = -.13; g.add(bulb, wire, base, halo('#ff9a3c', .9)); scene.add(g);
+  return g;
+});
+const beacon = new THREE.Mesh(new THREE.SphereGeometry(.3, 12, 8), new THREE.MeshBasicMaterial({ color: '#7a1c14', fog: false }));
+beacon.position.y = 18.5;
+const consoleLight = new THREE.Mesh(new THREE.SphereGeometry(.07, 10, 8), new THREE.MeshBasicMaterial({ color: '#7a1c14', fog: false }));
+consoleLight.position.set(0, .86, 2.6);
+const consoleHalo = halo('#5dffb0', 1.4); consoleHalo.position.copy(consoleLight.position); consoleHalo.visible = false;
+scene.add(beacon, consoleLight, consoleHalo);
+
+/* ---------- The Listener: a walking loudhorn that hunts by sound ---------- */
+const foe = { g: new THREE.Group(), p: V(0, 0, -38), yaw: 0, mode: 'wander', goal: V(), seen: 0, wait: 0, stride: 0, beat: 0, think: 0, limbs: [] };
+{
+  const add = (parent, geo, m, x, y, z, rx = 0, rz = 0) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.set(rx, 0, rz); parent.add(o); return o; };
+  const limb = (x, y, len, w) => {                    // swings from the top, with a joint halfway
+    const top = new THREE.Group(), mid = new THREE.Group(); top.position.set(x, y, 0); mid.position.y = -len / 2;
+    add(top, new THREE.CylinderGeometry(w, w * .6, len / 2, 6), M.dark, 0, -len / 4, 0); add(mid, new THREE.CylinderGeometry(w * .6, w * .8, len / 2, 6), M.rust, 0, -len / 4, 0);
+    top.add(mid); foe.g.add(top); foe.limbs.push([top, mid]);
+  };
+  limb(-.16, 1.25, 1.25, .06); limb(.16, 1.25, 1.25, .06); limb(-.34, 2, 1.7, .045); limb(.34, 2, 1.7, .045);
+  add(foe.g, new THREE.CylinderGeometry(.3, .13, .85, 7), M.dark, 0, 1.65, 0);
+  for (let i = 0; i < 4; i++) add(foe.g, new THREE.TorusGeometry(.2 + i * .035, .018, 5, 12), M.rust, 0, 1.4 + i * .17, 0, Math.PI / 2);
+  add(foe.g, new THREE.CylinderGeometry(.04, .06, .3, 6), M.steel, 0, 2.18, -.04, .3);
+  foe.head = new THREE.Group(); foe.head.position.set(0, 2.34, -.08); foe.g.add(foe.head);
+  const horn = new THREE.MeshLambertMaterial({ color: '#8a4a2c', side: THREE.DoubleSide });
+  add(foe.head, new THREE.CylinderGeometry(.36, .07, .5, 12, 1, true), horn, 0, 0, -.2, -Math.PI / 2);
+  add(foe.head, new THREE.BoxGeometry(.2, .2, .24), M.dark, 0, 0, .12);
+  for (const x of [-.09, .09]) add(foe.head, new THREE.CylinderGeometry(.008, .008, .5, 4), M.steel, x, .3, .14, .2, -x * 3);
+  foe.eye = add(foe.head, new THREE.SphereGeometry(.06, 10, 8), new THREE.MeshBasicMaterial({ color: '#ff3b26', fog: false }), 0, 0, -.16);
+  const e = halo('#ff3b26', .9); e.position.z = -.3; foe.head.add(e);
+  scene.add(foe.g);
+}
+// walkable grid, and a distance map spreading out from wherever the Listener wants to go
+const CELL = .5, N = 192, free = new Uint8Array(N * N), far = new Int32Array(N * N), queue = new Int32Array(N * N);
+const cell = v => clamp(Math.floor(v / CELL) + N / 2, 1, N - 2), mid = i => (i - N / 2 + .5) * CELL;
+{ const p = V(); for (let z = 1; z < N - 1; z++) for (let x = 1; x < N - 1; x++) free[z * N + x] = +(dist(p.set(mid(x), 1.6, mid(z))) > .42 && dist(p.setY(.65)) > .42); }
+function nearestFree(x, z) {
+  const cx = cell(x), cz = cell(z);
+  for (let r = 0; r < 14; r++) for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) {
+    if (Math.max(Math.abs(i), Math.abs(j)) !== r) continue;
+    const a = clamp(cx + i, 1, N - 2), b = clamp(cz + j, 1, N - 2);
+    if (free[b * N + a]) return b * N + a;
+  }
+  return cz * N + cx;
+}
+const NEXT = [1, -1, N, -N];
+function spread(goal, from) {
+  far.fill(-1);
+  let a = 0, b = 0; const s = nearestFree(goal.x, goal.z), stop = nearestFree(from.x, from.z);
+  far[s] = 0; queue[b++] = s;
+  while (a < b) {
+    const c = queue[a++];
+    if (c === stop) return true;
+    for (const d of NEXT) if (free[c + d] && far[c + d] < 0) { far[c + d] = far[c] + 1; queue[b++] = c + d; }
+  }
+  return false;
+}
+function wanderGoal() {                               // drifts towards the player's part of the map, more so as valves are found
+  const near = 34 - got * 2.5;
+  foe.goal.set(clamp(head.x + rnd(-near, near), -45, 45), 0, clamp(head.z + rnd(-near, near), -45, 45));
+}
+function hear(p) {
+  if (foe.mode === 'chase') return;
+  foe.mode = 'search'; foe.goal.copy(p).setY(0); foe.wait = 0; foe.think = 0;
+}
+const rings = Array.from({ length: 6 }, () => {       // a ripple on the ground shows how far a sound carried
+  const m = new THREE.Mesh(new THREE.RingGeometry(.97, 1, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#a8d8ff', transparent: true, depthWrite: false }));
+  m.visible = false; m.userData = { t: 1, r: 1 }; scene.add(m); return m;
+});
+let ringAt = 0;
+function makeNoise(p, radius) {
+  if (radius > 5) { const m = rings[ringAt = (ringAt + 1) % rings.length]; m.position.set(p.x, .03, p.z); m.userData = { t: 0, r: radius }; m.visible = true; }
+  if (Math.hypot(p.x - foe.p.x, p.z - foe.p.z) < radius) hear(p);
+}
+const f1 = V(), f2 = V(), f5 = V(), f6 = V();
+function canSee(d) {
+  if (d > T.sight) return false;
+  f1.copy(foe.p).setY(2.2); f2.copy(head).sub(f1);
+  if (d > 2.5 && (f2.x * -Math.sin(foe.yaw) + f2.z * -Math.cos(foe.yaw)) / Math.hypot(f2.x, f2.z) < .2) return false;
+  return !sweep(f1, f2.multiplyScalar(.95), .03, f5, f6);
+}
+function updateFoe(dt) {
+  const d = Math.hypot(head.x - foe.p.x, head.z - foe.p.z), sees = canSee(d);
+  if (sees) { foe.mode = 'chase'; foe.seen = 3; foe.goal.copy(head).setY(0); }
+  else if (foe.mode === 'chase' && (foe.seen -= dt) <= 0) { foe.mode = 'search'; foe.wait = 0; }   // heads for where it last saw you
+  if ((foe.think -= dt) <= 0) { foe.think = .4; if (!spread(foe.goal, foe.p)) wanderGoal(); }
+
+  const speed = foe.mode === 'chase' ? T.chase + got * T.chasePerValve : T[foe.mode];
+  f1.set(0, 0, 0);
+  if (Math.hypot(foe.goal.x - foe.p.x, foe.goal.z - foe.p.z) > .7) {
+    if (sees && d < 3) f1.copy(head).sub(foe.p).setY(0);
+    else {
+      const cx = cell(foe.p.x), cz = cell(foe.p.z); let best = Infinity;
+      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+        const c = (cz + j) * N + cx + i;
+        if (far[c] < 0 || (i && j && !(free[c - i] && free[c - j * N]))) continue;             // no cutting corners
+        const v = far[c] + (i && j ? .4 : 0) * .1;
+        if (v < best) { best = v; f1.set(mid(cx + i) - foe.p.x, 0, mid(cz + j) - foe.p.z); }
+      }
+      if (best <= 1) f1.set(0, 0, 0);
+    }
+  }
+  if (f1.lengthSq() > 1e-4) {
+    f1.normalize(); foe.wait = 0;
+    const turnBy = Math.atan2(-f1.x, -f1.z) - foe.yaw;
+    foe.yaw += Math.atan2(Math.sin(turnBy), Math.cos(turnBy)) * (1 - Math.exp(-7 * dt));
+    f2.copy(foe.p).addScaledVector(f1, speed * dt).setY(1);
+    if (dist(f2) > .3) { foe.p.copy(f2).setY(0); foe.stride += speed * dt; }
+    else { const c = nearestFree(foe.p.x, foe.p.z); f2.set(mid(c % N), 0, mid(Math.floor(c / N))).sub(foe.p); foe.p.addScaledVector(f2, Math.min(1, speed * dt)); }
+  } else if ((foe.wait += dt) > (foe.mode === 'wander' ? 1.5 : 3)) { foe.mode = 'wander'; foe.wait = 0; foe.think = 0; wanderGoal(); }   // stands and listens, then moves on
+
+  // heartbeat in the controllers when it is close
+  if (d < 18 && (foe.beat -= dt) <= 0) { foe.beat = .25 + d / 14; hands.forEach(h => pulse(h, clamp(1 - d / 20, .1, .9), 60)); }
+  if (d < 1 && head.y < 2.3 && (sees || d < .6)) caught();
+}
+function poseFoe(now) {
+  foe.g.position.copy(foe.p); foe.g.rotation.y = foe.yaw;
+  const w = Math.sin(foe.stride * 2.6), still = foe.wait > 0;
+  foe.limbs.forEach(([a, b], i) => { const k = i % 2 ? w : -w, arm = i > 1; a.rotation.x = (arm ? -.7 : 1) * k * .5 + (arm && foe.mode === 'chase' ? 1.1 : 0); b.rotation.x = arm ? .35 : -Math.max(0, -k) * .7; });
+  foe.g.position.y = Math.abs(w) * .05;
+  foe.head.rotation.set(0, still ? Math.sin(now / 420) * 1.1 : 0, Math.sin(now / 900) * .15);
+}
+
+/* ---------- Signs you can read in VR ---------- */
+function sign(w, h, pw, ph) {
+  const c = document.createElement('canvas'); c.width = pw; c.height = ph;
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: t, transparent: true, fog: false, depthTest: false }));
+  m.renderOrder = 10; m.visible = false; scene.add(m);
+  m.write = (title, lines = [], color = '#ffb347') => {
+    const g = c.getContext('2d'), k = pw / 640;
+    g.clearRect(0, 0, pw, ph); g.fillStyle = '#0b1118dd'; g.beginPath(); g.roundRect(0, 0, pw, ph, 28); g.fill();
+    g.textAlign = 'center'; g.fillStyle = color; g.font = `700 ${lines.length ? 58 * k : ph * .62}px system-ui,sans-serif`; g.fillText(title, pw / 2, lines.length ? 84 * k : ph * .72);
+    g.fillStyle = '#e8eef2'; g.font = `500 ${27 * k}px system-ui,sans-serif`; lines.forEach((l, i) => g.fillText(l, pw / 2, (134 + i * 37) * k));
+    t.needsUpdate = true;
+  };
+  return m;
+}
+const panel = sign(1.05, .56, 1280, 683), wrist = sign(.13, .055, 256, 108);
+let panelYaw = 0;
+function placeSigns(dt) {
+  const d = Math.atan2(Math.sin(bodyYaw - panelYaw), Math.cos(bodyYaw - panelYaw));
+  panelYaw += d * (1 - Math.exp(-4 * dt));
+  panel.position.set(0, .12, -1.35).applyAxisAngle(UP, panelYaw).add(head); panel.rotation.y = panelYaw;
+  wrist.position.copy(hands[0].last).y += .13; wrist.lookAt(head);
+}
+
+/* ---------- Game flow ---------- */
+let state = 'intro', got = 0, clock = 0, freeze = 0, dawn = 0;
+const night = new THREE.Color('#0d151d'), morning = new THREE.Color('#c98f6b');
+function intro() {
+  state = 'intro'; panel.visible = true; wrist.visible = false;
+  panel.write('Night Relay', ['Push off the ground with your hands.', `Find ${T.valves} glowing valves, then touch`, 'the console at the foot of the mast.', 'The Listener hears hard slams. Be gentle.', '', 'Press A or X to start']);
+}
+function begin() {
+  state = 'play'; got = clock = dawn = 0; panel.visible = false; wrist.visible = true;
+  const pick = [...spots];
+  for (const v of valves) { v.position.set(...pick.splice(Math.floor(Math.random() * pick.length), 1)[0]); v.visible = true; }
+  foe.p.set(0, 0, -38); foe.mode = 'wander'; foe.wait = foe.think = foe.seen = 0; foe.g.visible = true;
+  consoleHalo.visible = false; consoleLight.material.color.set('#7a1c14'); beacon.material.color.set('#7a1c14');
+  yaw = 0; setHead(SPAWN); wanderGoal(); count();
+}
+const count = () => wrist.write(got < valves.length ? `${got} / ${valves.length}` : 'To the mast');
+function caught() {
+  state = 'caught'; freeze = 1.3; wrist.visible = false; vel.set(0, 0, 0);
+  f1.set(-Math.sin(bodyYaw), 0, -Math.cos(bodyYaw)); foe.p.copy(head).addScaledVector(f1, 1.25).setY(0); foe.yaw = bodyYaw + Math.PI;   // face to face
+  hands.forEach(h => pulse(h, 1, 700));
+}
+function win() {
+  state = 'win'; wrist.visible = false; foe.g.visible = false; panel.visible = true;
+  consoleLight.material.color.set('#5dffb0'); beacon.material.color.set('#fff2c0');
+  panel.write('Signal restored', [`Finished in ${Math.floor(clock / 60)} min ${Math.floor(clock % 60)} s`, 'The Listener is gone.', '', 'Press A or X to play again'], '#5dffb0');
+}
+function play(dt, now) {
+  if (state === 'caught') {
+    toWorld(headLocal, head); for (const h of hands) { placeHand(h); h.last.copy(h.cur); h.touch = false; }
+    foe.g.position.y = Math.min(0, head.y - 2.1);
+    if (freeze > 0 && (freeze -= dt) <= 0) { foe.g.visible = false; panel.visible = true; panel.write('It heard you', [`You had ${got} of ${valves.length} valves.`, '', 'Press A or X to try again'], '#ff5a44'); }
+  } else {
+    step(Math.min(dt, .04));
+    if (head.y < -15) setHead(SPAWN);
+  }
+  if (state === 'play') {
+    clock += dt;
+    for (const v of valves) {
+      if (!v.visible || Math.min(v.position.distanceTo(head), ...hands.map(h => v.position.distanceTo(h.last))) > .4) continue;
+      v.visible = false; got++; count(); hands.forEach(h => pulse(h, .6, 120));
+      if (got === valves.length) { consoleHalo.visible = true; consoleLight.material.color.set('#5dffb0'); beacon.material.color.set('#5dffb0'); }
+    }
+    if (got === valves.length && hands.some(h => h.last.distanceTo(consoleLight.position) < .4)) win(); else updateFoe(dt);
+  }
+  if (state !== 'intro') poseFoe(now);
+  if (state === 'caught') foe.g.position.y = Math.min(0, head.y - 2.1);          // horn at eye level
+  dawn = clamp(dawn + (state === 'win' ? dt / 5 : -dt), 0, 1);                    // the fog lifts when you win
+  scene.background.lerpColors(night, morning, dawn); scene.fog.color.copy(scene.background); scene.fog.far = 26 + dawn * 90;
+  skylight.intensity = .9 + dawn * 1.6;
+  for (const v of valves) v.rotation.y = now / 900;
+  for (const m of rings) if (m.visible) { const u = m.userData; u.t += dt / .7; m.scale.setScalar(Math.max(.01, u.r * u.t)); m.material.opacity = .45 * (1 - u.t); if (u.t >= 1) m.visible = false; }
+}
 
 /* ---------- VR ---------- */
 let fresh = false, turned = false, pressed = false;
@@ -352,7 +625,7 @@ $('vr').onclick = async () => {
     s.addEventListener('end', () => { hands.forEach(h => { h.rot = h.pad = null; }); resize(); showMenu(); });
     fresh = true;
     await renderer.xr.setSession(s);
-    $('menu').hidden = true;
+    $('menu').hidden = true; headLocal.set(0, 0, 0); yaw = 0; head.copy(SPAWN); vel.set(0, 0, 0); foe.g.visible = false; intro();
   } catch (e) { vrNote('Could not start VR: ' + e.message); }
 };
 function readVR(frame) {
@@ -375,7 +648,7 @@ function readVR(frame) {
   if (fresh || jumped) { setHead(old); fresh = false; }
   if (Math.abs(stickX) > .7 && !turned) { turned = true; toWorld(headLocal, head); turn(-Math.sign(stickX) * Math.PI / 4); bodyYaw -= Math.sign(stickX) * Math.PI / 4; headQ.premultiply(wq.setFromAxisAngle(UP, -Math.sign(stickX) * Math.PI / 4)); }
   if (Math.abs(stickX) < .3) turned = false;
-  if (button && !pressed) restart();
+  if (button && !pressed && state !== 'play' && freeze <= 0) begin();
   pressed = button;
   return true;
 }
@@ -391,18 +664,19 @@ let prev = 0;
 function loop(now, frame) {
   const dt = clamp((now - prev) / 1000, 1e-3, .1); prev = now;
   if (renderer.xr.isPresenting && frame && readVR(frame)) {
-    step(Math.min(dt, .04));
-    if (head.y < -15) setHead(SPAWN);
+    play(dt, now);
     rig.position.copy(pos); rig.rotation.y = yaw;
     rig.updateMatrixWorld();
-    drawBody(dt);
+    drawBody(dt); placeSigns(dt);
+    lamp.position.copy(head); lamp.target.position.set(0, -.12, -1).applyQuaternion(headQ).add(head);
   }
   renderer.render(scene, camera);
 }
 setHead(SPAWN);
+foe.g.visible = false; valves.forEach(v => { v.visible = false; });
 showMenu();
 renderer.setAnimationLoop(loop);
-window.game = { T, dist, pos, vel, head, hands, setHead, box, cyl, mat, body, bones, scene };   // for tinkering in the console
+window.game = { T, dist, pos, vel, head, hands, setHead, box, cyl, mat, body, bones, scene, foe, valves, spots, free, nearestFree, spread, makeNoise, get state() { return state; }, get got() { return got; } };   // for tinkering in the console
 </script>
 </body>
 </html>
