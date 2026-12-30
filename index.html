@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Knuckle Grove</title>
+<meta name="claude:search" content="A first-person 3D browser game with Gorilla Tag style arm locomotion: push off the ground, climb trees and wall-jump with your hands to collect 14 bananas against the clock. Low-poly orange forest at sunset. Plays in a VR headset, with mouse and keyboard, or on a phone.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@600;800&display=swap">
+<style>
+:root{color-scheme:dark;--ink:#fff4dc;--deep:#3a1430;--gold:#ffd23e}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;overflow:hidden;background:#f08a5b;color:var(--ink);font:600 17px/1.45 Nunito,system-ui,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#hud{position:fixed;top:16px;left:20px;right:20px;display:flex;justify-content:space-between;font:30px/1 "Lilita One",system-ui,sans-serif;pointer-events:none;text-shadow:0 2px 0 var(--deep),0 0 8px #3a1430aa}
+#dot{position:fixed;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:var(--ink);opacity:.7;pointer-events:none}
+#jump{position:fixed;right:28px;bottom:36px;width:92px;height:92px;border-radius:50%;border:0;background:var(--gold);color:var(--deep);font:22px "Lilita One",system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+#stick{position:fixed;width:110px;height:110px;margin:-55px;border-radius:50%;border:3px solid #fff4dc99;pointer-events:none}
+#menu{position:fixed;inset:0;overflow:auto;display:flex;align-items:flex-end;padding:clamp(20px,5vw,64px);background:linear-gradient(75deg,#3a1430f2 0,#3a1430bf 38%,#3a143000 75%)}
+#menu>div{max-width:520px;margin-top:auto}
+h1{font:clamp(44px,8vw,76px)/.95 "Lilita One",system-ui,sans-serif;margin:0 0 14px;color:var(--gold);text-wrap:balance}
+p{margin:0 0 16px}
+dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 16px;margin:0 0 18px;font-size:15px}
+dt{font-weight:800;color:var(--gold)}dd{margin:0}
+.row{display:flex;gap:12px;flex-wrap:wrap}
+.row button{min-height:50px;padding:0 26px;border:0;border-radius:14px;background:var(--gold);color:var(--deep);font:22px "Lilita One",system-ui,sans-serif;cursor:pointer}
+.row button+button{background:var(--ink)}
+.row button:disabled{opacity:.55;cursor:default}
+button:focus-visible{outline:3px solid #fff;outline-offset:3px}
+#note{font-size:14px;margin:14px 0 0}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud" hidden><span id="count"></span><span id="time"></span></div>
+<div id="dot" hidden></div><div id="stick" hidden></div>
+<button id="jump" hidden>Jump</button>
+<div id="menu"><div>
+  <h1 id="title">Knuckle Grove</h1>
+  <p id="blurb">You have no legs. Push off the ground, trees and walls with your hands, and grab all 14 bananas as fast as you can.</p>
+  <dl id="keys"></dl>
+  <div class="row"><button id="play">Play</button><button id="vr" disabled>Enter VR</button></div>
+  <p id="note">Loading…</p>
+</div></div>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+let THREE;
+try { THREE = await import('https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js'); }
+catch (e) { $('note').textContent = 'Could not load the 3D library. Check your connection and reload.'; throw e; }
+
+/* ---------- Tuning: change these to alter how movement feels ---------- */
+const T = {
+  gravity: 9.8,
+  handR: 0.06, headR: 0.17, bodyR: 0.24, bodyDrop: 0.36,
+  armLength: 1.15,        // furthest a hand can get from the head
+  unstick: 0.9,           // a stuck hand lets go when the real hand is this far away
+  jumpMultiplier: 1.1,    // push speed -> launch speed
+  maxJumpSpeed: 6.5,
+  velocityLimit: 0.4,     // pushes slower than this do not launch you
+  velocityWindow: 0.08,   // seconds of motion averaged for the launch
+  gripVR: 0.1, gripFlat: 0.35, gripClimb: 1.2, // m/s a hand can pull away before it lets go
+};
+
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const UP = V(0, 1, 0);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+/* ---------- Scene ---------- */
+const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.autoUpdate = false;
+renderer.xr.enabled = true;
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog('#f29a66', 18, 78);
+const camera = new THREE.PerspectiveCamera(80, 1, 0.04, 200);
+const rig = new THREE.Group();
+rig.add(camera); scene.add(rig);
+
+scene.add(new THREE.HemisphereLight('#ffd9a8', '#7a4060', 2.6));
+const sun = new THREE.DirectionalLight('#ffe0a0', 3);
+sun.position.set(-30, 32, -24);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, far: 110 });
+sun.shadow.normalBias = 0.08;
+scene.add(sun);
+
+const sky = new THREE.Mesh(new THREE.SphereGeometry(150, 24, 16), new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, uniforms: { s: { value: sun.position.clone().normalize() } },
+  vertexShader: 'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+  fragmentShader: `varying vec3 d;uniform vec3 s;void main(){vec3 n=normalize(d);
+    vec3 c=mix(vec3(.95,.60,.40),vec3(.42,.20,.45),smoothstep(0.,.8,n.y));
+    float a=dot(n,normalize(vec3(s.x,.42,s.z)));
+    c=mix(c,vec3(1.,.82,.5),smoothstep(.6,1.,a)*.7);c=mix(c,vec3(1.,.95,.75),smoothstep(.985,.988,a));
+    gl_FragColor=vec4(c,1.);}`,
+}));
+scene.add(sky);
+
+const mat = c => new THREE.MeshLambertMaterial({ color: c, flatShading: true });
+const M = { ground: mat('#b5532f'), bark: mat('#6b2f3a'), leafA: mat('#ef7d2d'), leafB: mat('#d9482b'), leafC: mat('#f5a83b'),
+  rock: mat('#80607c'), cliff: mat('#8f4a55'), wood: mat('#a8623c') };
+
+/* ---------- World: every solid is one shape, used for both drawing and collision ---------- */
+const solids = [];
+function solid(kind, a, material, pos, rot = [0, 0, 0]) {
+  const geo = kind === 'box' ? new THREE.BoxGeometry(...a) : new THREE.CylinderGeometry(a[0], a[0], a[1], 14);
+  const m = new THREE.Mesh(geo, material);
+  m.position.set(...pos); m.rotation.set(...rot, 'YXZ');
+  m.castShadow = m.receiveShadow = true;
+  scene.add(m);
+  const h = kind === 'box' ? V(a[0] / 2, a[1] / 2, a[2] / 2) : V(a[0], a[1] / 2, 0);
+  solids.push({ kind, h, c: m.position.clone(), qi: m.quaternion.clone().invert(), R: h.length() });
+}
+const box = (size, m, pos, rot) => solid('box', size, m, pos, rot);
+const cyl = (r, h, m, pos, rot) => solid('cyl', [r, h], m, pos, rot);
+
+let seed = 7;
+const rnd = (a = 0, b = 1) => { seed = (seed * 16807) % 2147483647; return a + (b - a) * seed / 2147483647; };
+
+const ground = new THREE.Mesh(new THREE.CircleGeometry(150, 48).rotateX(-Math.PI / 2), M.ground);
+ground.receiveShadow = true; scene.add(ground);
+
+for (let s = 0; s < 4; s++) for (let i = -3; i <= 3; i++) {       // cliffs around the grove
+  const a = s * Math.PI / 2, h = rnd(9, 14), out = 33 + rnd(-1, 1), x = i * 10;
+  box([10.4, h, 6], M.cliff, [Math.cos(a) * x + Math.sin(a) * out, h / 2 - .1, -Math.sin(a) * x + Math.cos(a) * out], [0, a, 0]);
+}
+// the great tree, with platforms winding up it
+cyl(1.4, 15, M.bark, [0, 7.4, -8]);
+cyl(2.6, .5, M.wood, [2.6, 2.6, -6.6]);
+cyl(2.6, .5, M.wood, [-1.6, 5.4, -5.4]);
+cyl(2.8, .5, M.wood, [-2.8, 8.4, -9.4]);
+cyl(5, 1.3, M.leafA, [2.6, 12.4, -10]);
+cyl(3.4, 1.2, M.leafC, [-1, 15, -9]);
+// other trees: the canopy sits to one side so the bare side of the trunk is a way up
+const leaves = [M.leafA, M.leafB, M.leafC], trees = [
+  [9, 6, .55, 6, 2.2], [-9, 4, .6, 7, 0.6], [-13, -9, .7, 9, 4.2], [12, -14, .6, 8, 5.4], [18, 0, .75, 10, 3], [-20, 12, .7, 9, 1],
+  [6, 17, .6, 7, 1.8], [-6, 19, .7, 10, 5], [22, 16, .7, 8, 3.6], [-23, -4, .6, 7, 0], [-19, -21, .8, 11, .8], [4, -23, .7, 9, 2.6], [23, -21, .8, 11, 4]];
+trees.forEach(([x, z, r, h, a], i) => {
+  const c = 2.1 + r, dx = Math.sin(a), dz = Math.cos(a);
+  cyl(r, h, M.bark, [x, h / 2 - .1, z]);
+  cyl(c, .9, leaves[i % 3], [x + dx * (c - r), h - .9, z + dz * (c - r)], [0, a, 0]);
+  cyl(c * .62, .8, leaves[(i + 1) % 3], [x + dx * (c - r) * 1.25, h - .05, z + dz * (c - r) * 1.25], [0, a, 0]);
+});
+// wall-jump canyon, ramp, fallen log, rocks
+box([1.6, 5.2, 11], M.cliff, [-15.4, 2.5, 1.5]);
+box([1.6, 5.2, 11], M.cliff, [-18.8, 2.5, 1.5]);
+box([4, .6, 9], M.wood, [15, 1.4, 9], [.36, .5, 0]);
+cyl(.55, 9, M.bark, [-3, .5, 9], [0, .5, Math.PI / 2]);
+const rocks = [[4.5, 1, 3, .9], [6.2, -1.5, 2.4, 1.8], [-6, -1, 2.6, 1.1], [-5, -15, 3.2, 2], [15, -7, 3, 1.5], [-12, 14, 3, 1.6], [13, 22, 3.4, 2.4], [-1, 25, 2.6, 1.2], [24, 7, 2.8, 1.8], [-26, 20, 3.4, 2.2], [14, -24, 2.8, 1.4], [-10, -25, 3, 2.6]];
+for (const [x, z, w, h] of rocks) box([w, h, w * .8], M.rock, [x, h / 2 - .1, z], [0, rnd(0, 3), 0]);
+
+{ // grass tufts, decoration only
+  const n = 700, g = new THREE.InstancedMesh(new THREE.ConeGeometry(.05, .3, 4), mat('#e8923a'), n), o = new THREE.Object3D();
+  for (let i = 0; i < n; i++) {
+    o.position.set(rnd(-29, 29), .1, rnd(-29, 29)); o.rotation.set(rnd(-.3, .3), rnd(0, 3), rnd(-.3, .3)); o.scale.setScalar(rnd(.6, 1.6));
+    o.updateMatrix(); g.setMatrixAt(i, o.matrix);
+  }
+  scene.add(g);
+}
+
+/* ---------- Collision: signed distance to the nearest solid ---------- */
+const lp = V();
+function distTo(s, p) {
+  lp.copy(p).sub(s.c).applyQuaternion(s.qi);
+  let x, y, z = 0;
+  if (s.kind === 'box') { x = Math.abs(lp.x) - s.h.x; y = Math.abs(lp.y) - s.h.y; z = Math.abs(lp.z) - s.h.z; }
+  else { x = Math.hypot(lp.x, lp.z) - s.h.x; y = Math.abs(lp.y) - s.h.y; z = -1e9; }
+  return Math.hypot(Math.max(x, 0), Math.max(y, 0), Math.max(z, 0)) + Math.min(Math.max(x, y, z), 0);
+}
+let nearest = null;                                   // null means the ground
+function dist(p) {
+  let best = p.y; nearest = null;
+  for (const s of solids) {
+    if (p.distanceTo(s.c) - s.R > best) continue;
+    const d = distTo(s, p);
+    if (d < best) { best = d; nearest = s; }
+  }
+  return best;
+}
+const gp = V();
+function normalAt(p, out) {                           // call straight after dist(p)
+  const s = nearest;
+  if (!s) return out.copy(UP);
+  const e = 1e-3, d = (x, y, z) => distTo(s, gp.set(p.x + x, p.y + y, p.z + z));
+  return out.set(d(e, 0, 0) - d(-e, 0, 0), d(0, e, 0) - d(0, -e, 0), d(0, 0, e) - d(0, 0, -e)).normalize();
+}
+/* Sweep a sphere from `from` along `delta`. Returns true on a hit; end and normal go to out/n. */
+const cd = V();
+function sweep(from, delta, r, out, n) {
+  out.copy(from);
+  let d = dist(out);
+  if (d < r) { normalAt(out, n); out.addScaledVector(n, r - d); }
+  const len = delta.length();
+  if (len < 1e-7) return false;
+  cd.copy(delta).divideScalar(len);
+  for (let t = 0, i = 0; i < 64; i++) {
+    d = dist(out) - r;
+    if (d < 1e-3 && normalAt(out, n).dot(cd) < -1e-3) return true;
+    const step = Math.min(Math.max(d, 2e-3), len - t);
+    if (step <= 0) return false;
+    out.addScaledVector(cd, step); t += step;
+  }
+  return false;
+}
+
+/* ---------- Player ---------- */
+const pos = V(), vel = V();        // rig origin and velocity
+let yaw = 0;                       // rig yaw (snap turn in VR)
+const headLocal = V(), head = V();
+const SPAWN = V(1, 1, 14);
+const makeHand = side => ({ side, local: V(), cur: V(), last: V(), n: V(0, 1, 0), touch: false, was: false, hit: V(), speed: 0, scripted: V(side * .25, -.34, -.45), held: false });
+const hands = [makeHand(-1), makeHand(1)];
+let history = [], grip = T.gripFlat, grounded = false;
+const toWorld = (l, out) => out.copy(l).applyAxisAngle(UP, yaw).add(pos);
+
+const a1 = V(), a2 = V(), a3 = V(), a4 = V();
+function resolveBody() {
+  grounded = false;
+  for (let k = 0; k < 3; k++) for (const [drop, r] of [[0, T.headR], [T.bodyDrop, T.bodyR]]) {
+    toWorld(headLocal, a1).y -= drop;
+    const d = dist(a1);
+    if (d >= r) continue;
+    normalAt(a1, a2);
+    pos.addScaledVector(a2, r - d);
+    const into = vel.dot(a2);
+    if (into < 0) vel.addScaledVector(a2, -into);
+    if (a2.y > .6) grounded = true;
+  }
+}
+function moveBody(delta) {                            // small steps so nothing tunnels
+  const n = Math.max(1, Math.ceil(delta.length() / .1));
+  const s = a4.copy(delta).divideScalar(n);
+  for (let i = 0; i < n; i++) { pos.add(s); resolveBody(); }
+}
+function placeHand(h) {
+  toWorld(h.local, h.cur); toWorld(headLocal, head);
+  a1.copy(h.cur).sub(head);
+  if (a1.length() > T.armLength) h.cur.copy(head).add(a1.setLength(T.armLength));
+}
+
+/* One step of arm locomotion. A hand that touches a surface stays put in the world,
+   so moving your arm moves your body the other way. */
+const start = V(), move = V(), delta = V(), end = V(), nrm = V(), m1 = V();
+function step(dt) {
+  start.copy(pos);
+  vel.y -= T.gravity * dt;
+  moveBody(m1.copy(vel).multiplyScalar(dt));
+  if (grounded) { const f = Math.exp(-5 * dt); vel.x *= f; vel.z *= f; }
+
+  // 1. How far does each touching hand push the body?
+  move.set(0, 0, 0);
+  let pushing = 0;
+  for (const h of hands) {
+    placeHand(h);
+    delta.copy(h.cur).sub(h.last);
+    if (h.was && h.n.y > -.3) delta.addScaledVector(h.n, -grip * dt);
+    h.touch = sweep(h.last, delta, T.handR, end, nrm);
+    if (h.touch) {
+      h.n.copy(nrm); h.hit.copy(h.was ? h.last : end);
+      move.add(h.hit).sub(h.cur);
+      pushing++;
+      if (!h.was) thump(h, delta.length() / dt);
+    }
+  }
+  if (pushing) {
+    vel.set(0, 0, 0);
+    moveBody(m1.copy(move).divideScalar(pushing));
+  }
+
+  // 2. Bring the hands along, stopping them at surfaces.
+  for (const h of hands) {
+    placeHand(h);
+    delta.copy(h.cur).sub(h.last);
+    if (sweep(h.last, delta, T.handR, end, nrm)) {
+      a3.copy(h.cur).sub(end); a3.addScaledVector(nrm, -a3.dot(nrm));   // slide the remainder
+      sweep(a1.copy(end), a3, T.handR, end, nrm);
+      h.touch = true;
+    }
+    h.last.copy(end);
+    if (h.last.distanceTo(h.cur) > T.unstick) { h.last.copy(head); sweep(head, a1.copy(h.cur).sub(head), T.handR, h.last, nrm); h.touch = false; }
+    h.was = h.touch;
+  }
+
+  // 3. Launch with the averaged speed of the push.
+  history.push([pos.clone().sub(start), dt]);
+  let sum = 0;
+  for (const e of history) sum += e[1];
+  while (history.length > 1 && sum - history[0][1] >= T.velocityWindow) sum -= history.shift()[1];
+  if (hands.some(h => h.touch)) {
+    a1.set(0, 0, 0);
+    for (const e of history) a1.add(e[0]);
+    a1.divideScalar(sum);
+    if (a1.length() > T.velocityLimit) vel.copy(a1).multiplyScalar(T.jumpMultiplier).clampLength(0, T.maxJumpSpeed);
+  }
+  toWorld(headLocal, head);
+}
+function setHead(p) {                                 // teleport so the head is at p
+  pos.set(0, 0, 0); toWorld(headLocal, a1); pos.copy(p).sub(a1);
+  vel.set(0, 0, 0); history = [];
+  for (const h of hands) { h.touch = h.was = false; h.last.copy(p); placeHand(h); sweep(p, a1.copy(h.cur).sub(p), T.handR, h.last, nrm); }
+  toWorld(headLocal, head);
+}
+function turn(angle) {                                // turn about the head
+  const p = head.clone();
+  yaw += angle;
+  pos.sub(toWorld(headLocal, a1).sub(p));
+  vel.applyAxisAngle(UP, angle);
+  for (const e of history) e[0].applyAxisAngle(UP, angle);
+  for (const h of hands) { h.last.sub(p).applyAxisAngle(UP, angle).add(p); h.was = false; }
+}
+
+/* ---------- Without a headset: keys and buttons swing the arms, the physics above does the rest ---------- */
+const keys = new Set(), look = { yaw: 0, pitch: -.1 }, stick = V();
+let gait = 0, jumpT = 9, kick = 0, vaultT = 9; const jumpDir = V();
+const fwd = V(), right = V(), wish = V(), aim = V(), target = V(), tmp = V(), tn = V();
+function wallAhead(dir, up) {
+  tmp.copy(head); tmp.y += up;
+  return sweep(tmp, tn.copy(dir).multiplyScalar(1), .05, a3, nrm) && nrm.y < .5;
+}
+function startJump() {
+  if (jumpT < .3) return;
+  jumpT = kick = 0;
+  jumpDir.copy(wish).multiplyScalar(-.55); jumpDir.y = -1;
+  jumpDir.normalize();
+  const d = dist(tmp.copy(head).setY(head.y - .15));
+  if (d < 1 && !grounded && Math.abs(normalAt(tmp, tn).y) < .5) { kick = d; jumpDir.copy(tn).negate(); }   // beside a wall: kick off it
+}
+function scriptHands(dt) {
+  fwd.set(-Math.sin(look.yaw), 0, -Math.cos(look.yaw)); right.set(-fwd.z, 0, fwd.x);
+  aim.copy(fwd).multiplyScalar(Math.cos(look.pitch)).setY(Math.sin(look.pitch));
+  const f = keys.has('KeyW') + keys.has('ArrowUp') - keys.has('KeyS') - keys.has('ArrowDown') - stick.y;
+  const s = keys.has('KeyD') + keys.has('ArrowRight') - keys.has('KeyA') - keys.has('ArrowLeft') + stick.x;
+  wish.set(0, 0, 0).addScaledVector(fwd, f).addScaledVector(right, s).clampLength(0, 1);
+  const moving = wish.length() > .15;
+  if (keys.has('Space')) { startJump(); keys.delete('Space'); }
+  jumpT += dt; vaultT += dt;
+  gait = moving ? (gait + dt / .5) % 1 : 0;
+  const high = moving && wallAhead(wish, .05), low = moving && !high && wallAhead(wish, -.55);
+
+  if (low && vaultT > .34) vaultT = 0;                                                  // over a ledge: hands up, over, then press down and back
+  const vault = moving && vaultT < .32;
+  grip = high && !vault && jumpT >= .3 ? T.gripClimb : T.gripFlat;
+  const pull = high && dist(head) > .5 ? .9 * dt : 0;                                  // draw the body in towards the wall
+
+  for (const h of hands) {
+    target.copy(right).multiplyScalar(h.side * .25);
+    if (jumpT < .3 && kick) {                                                   // palms on the wall, then shove out and down
+      const k = clamp((jumpT - .08) / .1, 0, 1);
+      target.addScaledVector(jumpDir, jumpT < .2 ? kick - T.handR + .02 + k * .3 : .4).y += .2 - k * .6;
+    } else if (jumpT < .3) {
+      const k = jumpT < .05 ? .45 : jumpT < .15 ? .45 + (jumpT - .05) * 6 : 1.05 - (jumpT - .15) * 4;
+      target.addScaledVector(jumpDir, k);
+    } else if (h.held) {
+      target.addScaledVector(aim, 1.05).y -= .1;
+    } else if (moving) {
+      const p = (gait + (h.side > 0 ? .5 : 0)) % 1, push = p < .5, k = push ? p * 2 : p * 2 - 1;
+      const swing = push ? 1 - 2 * k : 2 * k - 1, arc = Math.sin(Math.PI * k);          // +1 reach, -1 follow through
+      if (vault) {
+        const over = clamp((vaultT - .04) / .08, 0, 1), press = clamp((vaultT - .13) / .17, 0, 1);
+        target.addScaledVector(wish, .3 + over * .5 - press * .65).y += .12 - press * .95;
+      } else if (high) {
+        target.addScaledVector(wish, .55).y += .05 + swing * .42;
+        tmp.copy(head).add(target);                                                      // follow the surface: palm on it, or clear of it on the way back up
+        const d = dist(tmp) - T.handR;
+        if (Math.abs(d) < .7) target.addScaledVector(normalAt(tmp, tn), (push ? pull : .16 * arc) - d);
+      } else {
+        target.addScaledVector(wish, .1 + swing * .45).y += push ? -.6 - .1 * arc : -.6 + .28 * arc;
+      }
+    } else target.addScaledVector(fwd, .45).y -= .34;
+    tmp.copy(target).sub(h.scripted).clampLength(0, (jumpT < .3 || vault ? 14 : 9) * dt);
+    h.scripted.add(tmp);
+    h.local.copy(h.scripted);
+  }
+}
+
+/* ---------- Hands you can see ---------- */
+const fur = mat('#4a2a4f'), palm = mat('#c98a86');
+for (const h of hands) {
+  const g = h.mesh = new THREE.Group();
+  const add = (geo, m, x, y, z) => { const b = new THREE.Mesh(geo, m); b.position.set(x, y, z); g.add(b); };
+  add(new THREE.BoxGeometry(.1, .05, .11), fur, 0, 0, 0);
+  add(new THREE.BoxGeometry(.085, .02, .095), palm, 0, -.026, 0);
+  for (let i = 0; i < 4; i++) add(new THREE.BoxGeometry(.021, .035, .07), fur, -.038 + i * .0255, -.005, -.085);
+  add(new THREE.BoxGeometry(.05, .03, .03), fur, -h.side * .065, -.005, -.02);
+  h.arm = new THREE.Mesh(new THREE.CylinderGeometry(.045, .065, 1, 7), fur);
+  scene.add(g, h.arm);
+}
+const q1 = new THREE.Quaternion(), facing = new THREE.Quaternion(), camPos = V(), basis = new THREE.Matrix4();
+function drawHands(dt) {
+  camera.getWorldQuaternion(q1);
+  a1.set(0, 0, -1).applyQuaternion(q1);
+  const fy = Math.atan2(-a1.x, -a1.z);
+  for (const h of hands) {
+    h.mesh.position.copy(h.last);
+    // lay the palm flat on what it touches, else follow the controller or the view
+    if (h.touch) {
+      a2.set(-Math.sin(fy), 0, -Math.cos(fy)); if (Math.abs(h.n.y) < .7) a2.copy(UP);
+      a2.addScaledVector(h.n, -a2.dot(h.n)).normalize().negate();
+      basis.makeBasis(a3.crossVectors(h.n, a2), h.n, a2); facing.setFromRotationMatrix(basis);
+    } else if (h.rot) facing.setFromAxisAngle(UP, yaw).multiply(h.rot);
+    else facing.setFromAxisAngle(UP, fy);
+    h.mesh.quaternion.slerp(facing, 1 - Math.exp(-25 * dt));
+    a1.set(h.side * .2, -.22, .05).applyAxisAngle(UP, fy).add(head);                    // shoulder
+    a2.copy(h.last).sub(a1);
+    h.arm.position.copy(a1).addScaledVector(a2, .48);
+    h.arm.scale.y = Math.max(.01, a2.length() * .92);
+    h.arm.quaternion.setFromUnitVectors(UP, a2.normalize());
+  }
+}
+
+/* ---------- Bananas ---------- */
+const bananaGeo = new THREE.TorusGeometry(.2, .062, 7, 10, 2.3).rotateZ(-2.72), tipGeo = new THREE.SphereGeometry(.045, 6, 5);
+const gold = new THREE.MeshLambertMaterial({ color: '#ffd23e', emissive: '#c77a00', emissiveIntensity: .6 }), tip = mat('#5a3418');
+const bananas = [[1, .8, 9], [-9, .7, 9.5], [-6, 1.8, -1], [6.2, 2.5, -1.5], [3.4, 3.7, -6], [-1.8, 6.5, -4.6], [-3.4, 9.5, -9.8],
+  [15, 3.2, 6.9], [-17.1, 1.2, 4], [-17.1, 3.4, 0], [-5, 2.8, -15], [15, 2.2, -7], [13, 3.2, 22], [8.2, 2.4, 6.6]].map(p => {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(bananaGeo, gold));
+  for (const a of [-2.72, -.42]) { const t = new THREE.Mesh(tipGeo, tip); t.position.set(Math.cos(a) * .2, Math.sin(a) * .2, 0); g.add(t); }
+  g.position.set(...p); g.userData.y = p[1]; scene.add(g);
+  return g;
+});
+
+/* ---------- Sound and rumble ---------- */
+let audio;
+function tone(type, f0, f1, len, vol, delay = 0) {
+  if (!audio) return;
+  const t = audio.currentTime + delay, o = audio.createOscillator(), g = audio.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + len);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + len);
+  o.connect(g).connect(audio.destination); o.start(t); o.stop(t + len);
+}
+function thump(h, speed) {
+  if (speed < .5) return;
+  const v = clamp(speed / 8, .1, 1);
+  tone('sine', 170 + 40 * h.side, 55, .09, v * .3);
+  h.pad?.hapticActuators?.[0]?.pulse?.(v, 40);
+}
+
+/* ---------- Game state ---------- */
+let state = 'menu', clock = 0, best = null, got = 0;
+try { best = +localStorage.getItem('knuckle-best') || null; } catch {}
+const fmt = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
+const coarse = matchMedia('(pointer:coarse)').matches, calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
+$('keys').innerHTML = (coarse
+  ? [['Left thumb', 'Run. Push into a wall or trunk to climb'], ['Right thumb', 'Look around'], ['Jump', 'Slam both hands. Beside a wall, kick off it']]
+  : [['W A S D', 'Run on your hands. Push into a wall or trunk to climb'], ['Mouse', 'Look around'], ['Space', 'Slam both hands to jump. Beside a wall, kick off it'], ['Hold left / right click', 'Reach out and plant that hand, then look to swing yourself'], ['R', 'Restart']])
+  .concat([['In VR', 'Swing your real arms. Right stick turns, A or X restarts']]).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+
+function restart() {
+  got = 0; clock = 0; state = 'play';
+  for (const b of bananas) b.visible = true;
+  yaw = 0; look.yaw = 0; look.pitch = -.1; jumpT = 9;
+  setHead(SPAWN); hudKey = '';
+}
+function showUI() {
+  const inVR = renderer.xr.isPresenting, playing = state !== 'menu' && !inVR;
+  $('menu').hidden = state !== 'menu' || inVR;
+  $('hud').hidden = $('dot').hidden = !playing;
+  $('jump').hidden = !(playing && coarse);
+}
+function toMenu(won) {
+  state = 'menu'; keys.clear(); stick.set(0, 0, 0); $('stick').hidden = true; hands.forEach(h => h.held = false);
+  if (won) { $('title').textContent = fmt(clock); $('blurb').textContent = clock === best ? 'All 14 bananas, and your best time yet.' : `All 14 bananas. Your best is ${fmt(best)}.`; }
+  else { $('title').textContent = 'Paused'; $('blurb').textContent = `${got} of ${bananas.length} bananas in ${fmt(clock)}.`; }
+  $('play').textContent = won ? 'Play again' : 'Resume';
+  document.exitPointerLock?.(); showUI();
+}
+function collect() {
+  for (const b of bananas) {
+    if (!b.visible) continue;
+    if (Math.min(b.position.distanceTo(head), ...hands.map(h => b.position.distanceTo(h.last))) > .5) continue;
+    b.visible = false; got++;
+    tone('triangle', 660, 680, .12, .25); tone('triangle', 990, 1000, .2, .25, .08);
+    hands.forEach(h => h.pad?.hapticActuators?.[0]?.pulse?.(.5, 80));
+    if (got === bananas.length) {
+      if (!best || clock < best) { best = clock; try { localStorage.setItem('knuckle-best', best); } catch {} }
+      [523, 659, 784, 1047].forEach((f, i) => tone('triangle', f, f, .3, .25, .2 + i * .12));
+      state = 'won';
+      if (!renderer.xr.isPresenting) toMenu(true);
+    }
+  }
+}
+
+/* Score panel on the left wrist, for VR */
+const wc = document.createElement('canvas'); wc.width = 256; wc.height = 128;
+const wt = new THREE.CanvasTexture(wc); wt.colorSpace = THREE.SRGBColorSpace;
+const wrist = new THREE.Mesh(new THREE.PlaneGeometry(.16, .08), new THREE.MeshBasicMaterial({ map: wt }));
+wrist.position.set(0, .06, .06); wrist.rotation.x = -.9; wrist.visible = false; hands[0].mesh.add(wrist);
+let hudKey = '';
+function drawHud() {
+  const line = `${got} / ${bananas.length}`, inVR = renderer.xr.isPresenting, t = inVR ? fmt(clock).slice(0, -2) : fmt(clock);
+  if (hudKey === line + t + state) return;
+  hudKey = line + t + state;
+  $('count').textContent = `${line} bananas`; $('time').textContent = t;
+  if (!inVR) return;
+  const g = wc.getContext('2d');
+  g.fillStyle = '#3a1430'; g.fillRect(0, 0, 256, 128);
+  g.textAlign = 'center'; g.fillStyle = '#ffd23e'; g.font = '52px "Lilita One",sans-serif';
+  g.fillText(state === 'won' ? fmt(clock) : line, 128, 56);
+  g.fillStyle = '#fff4dc'; g.font = '34px "Lilita One",sans-serif'; g.fillText(state === 'won' ? 'A to replay' : t, 128, 104);
+  wt.needsUpdate = true;
+}
+
+/* ---------- Input ---------- */
+const canvas = $('c'), drags = new Map();
+const wake = () => { try { audio ??= new AudioContext(); audio.resume(); } catch {} };
+async function lock() { if (coarse) return; try { await canvas.requestPointerLock(); } catch {} }   // refused: drag to look instead
+$('play').onclick = () => {
+  wake();
+  if (got === bananas.length || !clock) restart(); else state = 'play';
+  showUI(); lock(); $('play').blur();
+};
+const turnLook = (dx, dy, k) => { look.yaw -= dx * k; look.pitch = clamp(look.pitch - dy * k, -1.5, 1.5); };
+addEventListener('keydown', e => {
+  if (state !== 'play' || e.ctrlKey || e.metaKey) return;
+  if (/^(Space|Arrow)/.test(e.code)) e.preventDefault();
+  if (e.code === 'KeyR') restart(); else if (e.code === 'Escape') toMenu(); else if (!e.repeat) keys.add(e.code);
+});
+addEventListener('keyup', e => { if (e.code !== 'Space') keys.delete(e.code); });
+addEventListener('blur', () => { keys.clear(); hands.forEach(h => h.held = false); });
+document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && state === 'play' && !renderer.xr.isPresenting) toMenu(); });
+document.addEventListener('mousemove', e => { if (document.pointerLockElement && state === 'play') turnLook(e.movementX, e.movementY, .0023); });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('mousedown', e => { if (state === 'play' && document.pointerLockElement && e.button !== 1) hands[e.button ? 1 : 0].held = true; });
+document.addEventListener('mouseup', e => { if (e.button !== 1) hands[e.button ? 1 : 0].held = false; });
+canvas.addEventListener('pointerdown', e => {
+  if (state !== 'play' || document.pointerLockElement) return;
+  const move = e.pointerType !== 'mouse' && e.clientX < innerWidth * .45;
+  drags.set(e.pointerId, { move, x: e.clientX, y: e.clientY });
+  canvas.setPointerCapture(e.pointerId);
+  if (move) { $('stick').hidden = false; $('stick').style.cssText = `left:${e.clientX}px;top:${e.clientY}px`; }
+});
+canvas.addEventListener('pointermove', e => {
+  const d = drags.get(e.pointerId);
+  if (!d) return;
+  const dx = e.clientX - d.x, dy = e.clientY - d.y;
+  if (d.move) stick.set(dx / 50, dy / 50, 0).clampLength(0, 1);
+  else { turnLook(dx, dy, .005); d.x = e.clientX; d.y = e.clientY; }
+});
+const drop = e => { if (drags.get(e.pointerId)?.move) { stick.set(0, 0, 0); $('stick').hidden = true; } drags.delete(e.pointerId); };
+canvas.addEventListener('pointerup', drop); canvas.addEventListener('pointercancel', drop);
+$('jump').addEventListener('pointerdown', e => { e.preventDefault(); keys.add('Space'); });
+
+/* ---------- VR ---------- */
+let fresh = false, turned = false, pressed = false;
+const vrNote = t => { $('note').textContent = t; };
+if (!navigator.xr) vrNote('To play in VR, open this page over https in your headset’s browser.');
+else navigator.xr.isSessionSupported('immersive-vr').then(ok => {
+  $('vr').disabled = !ok; vrNote(ok ? 'Headset ready.' : 'No VR headset found. Open this page in your headset’s browser to play in VR.');
+}).catch(() => vrNote('VR is blocked inside this frame. Open the game on its own page to play in VR.'));
+$('vr').onclick = async () => {
+  wake();
+  try {
+    const s = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'] });
+    s.addEventListener('end', () => {
+      wrist.visible = false; yaw = 0; headLocal.set(0, 0, 0); grip = T.gripFlat;
+      hands.forEach(h => { h.rot = h.pad = null; h.local.copy(h.scripted); });
+      camera.position.set(0, 0, 0); setHead(head.clone()); toMenu(state === 'won'); resize();
+    });
+    fresh = true; grip = T.gripVR; wrist.visible = true;
+    await renderer.xr.setSession(s);
+    if (got === bananas.length || !clock) restart(); else state = 'play';
+    fresh = true; showUI();
+  } catch (e) { vrNote('Could not start VR: ' + e.message); }
+};
+function readVR(frame) {
+  const space = renderer.xr.getReferenceSpace(), view = space && frame.getViewerPose(space);
+  if (!view) return false;
+  const p = view.transform.position, old = head.clone();
+  const jumped = headLocal.distanceTo(a1.set(p.x, p.y, p.z)) > .5;        // headset recentred
+  headLocal.copy(p);
+  let stickX = 0, button = false;
+  for (const src of frame.session.inputSources) {
+    const h = src.handedness === 'left' ? hands[0] : src.handedness === 'right' ? hands[1] : null;
+    if (!h) continue;
+    const pose = src.gripSpace && frame.getPose(src.gripSpace, space);
+    if (pose) { h.local.copy(pose.transform.position); (h.rot ??= new THREE.Quaternion()).copy(pose.transform.orientation); }
+    h.pad = src.gamepad;
+    if (h.side > 0) stickX = src.gamepad?.axes[2] ?? 0;
+    button ||= !!src.gamepad?.buttons[4]?.pressed;
+  }
+  if (fresh || jumped) { setHead(old); fresh = false; }
+  if (Math.abs(stickX) > .7 && !turned) { turned = true; toWorld(headLocal, head); turn(-Math.sign(stickX) * Math.PI / 4); }
+  if (Math.abs(stickX) < .3) turned = false;
+  if (button && !pressed) restart();
+  pressed = button;
+  return true;
+}
+
+/* ---------- Main loop ---------- */
+function resize() {
+  if (renderer.xr.isPresenting) return;
+  renderer.setSize(innerWidth, innerHeight, false);
+  camera.aspect = innerWidth / innerHeight; camera.fov = camera.aspect < 1 ? 95 : 80; camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+let prev = 0;
+function loop(now, frame) {
+  const dt = clamp((now - prev) / 1000, 1e-3, .1); prev = now;
+  const inVR = renderer.xr.isPresenting;
+  let ready = state === 'play';
+  if (inVR) ready = !!frame && readVR(frame);
+  if (ready) {
+    if (inVR) step(Math.min(dt, .04));
+    else { const n = Math.ceil(dt * 90); for (let i = 0; i < n; i++) { scriptHands(dt / n); step(dt / n); } }
+    if (Math.max(Math.abs(head.x), Math.abs(head.z)) > 38 || head.y < -3) setHead(SPAWN);
+    if (state === 'play') { clock += dt; collect(); }
+  }
+  if (inVR) { rig.position.copy(pos); rig.rotation.y = yaw; }
+  else if (state === 'menu' && !clock) {                                  // title shot
+    const a = calm ? .5 : .5 + Math.sin(now / 9000) * .35;
+    rig.position.set(Math.sin(a) * 19, 4.2, -6 + Math.cos(a) * 19); rig.rotation.y = 0;
+    camera.rotation.set(.1, a + .28, 0, 'YXZ');
+  } else { rig.position.copy(pos); rig.rotation.y = 0; camera.position.set(0, 0, 0); camera.rotation.set(look.pitch, look.yaw, 0, 'YXZ'); }
+  rig.updateMatrixWorld();
+  sky.position.copy(rig.position);
+  for (const [i, b] of bananas.entries()) { b.rotation.y = now / 700 + i; b.position.y = b.userData.y + (calm ? 0 : Math.sin(now / 500 + i) * .06); }
+  if (ready) drawHands(dt);
+  for (const h of hands) h.mesh.visible = h.arm.visible = inVR || !!clock;
+  drawHud();
+  renderer.render(scene, camera);
+}
+setHead(SPAWN);
+renderer.shadowMap.needsUpdate = true;
+renderer.setAnimationLoop(loop);
+window.game = { T, dist, pos, vel, head, hands, look, keys, setHead, bananas, get state() { return state; }, get got() { return got; } };   // for tinkering in the console
+</script>
+</body>
+</html>
