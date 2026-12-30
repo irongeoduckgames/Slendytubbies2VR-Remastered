@@ -2,28 +2,26 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Knuckle Grove</title>
-<meta name="claude:search" content="A first-person 3D browser game with Gorilla Tag style arm locomotion: push off the ground, climb trees and wall-jump with your hands to collect 14 bananas against the clock. Low-poly orange forest at sunset. Plays in a VR headset, with mouse and keyboard, or on a phone.">
+<title>Baseplate</title>
+<meta name="claude:search" content="A blank 3D baseplate with Gorilla Tag style arm locomotion, a starting point for a game. Push off the ground with your hands to move. Works in a VR headset, with mouse and keyboard, or on a phone.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@600;800&display=swap">
 <style>
-:root{color-scheme:dark;--ink:#fff4dc;--deep:#3a1430;--gold:#ffd23e}
+:root{color-scheme:dark;--ink:#fff;--deep:#16202b;--gold:#fff}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
-body{margin:0;overflow:hidden;background:#f08a5b;color:var(--ink);font:600 17px/1.45 Nunito,system-ui,sans-serif}
+body{margin:0;overflow:hidden;background:#8fc4ea;color:var(--ink);font:600 17px/1.45 system-ui,sans-serif}
 canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
-#hud{position:fixed;top:16px;left:20px;right:20px;display:flex;justify-content:space-between;font:30px/1 "Lilita One",system-ui,sans-serif;pointer-events:none;text-shadow:0 2px 0 var(--deep),0 0 8px #3a1430aa}
 #dot{position:fixed;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:var(--ink);opacity:.7;pointer-events:none}
-#jump{position:fixed;right:28px;bottom:36px;width:92px;height:92px;border-radius:50%;border:0;background:var(--gold);color:var(--deep);font:22px "Lilita One",system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
-#stick{position:fixed;width:110px;height:110px;margin:-55px;border-radius:50%;border:3px solid #fff4dc99;pointer-events:none}
-#menu{position:fixed;inset:0;overflow:auto;display:flex;align-items:flex-end;padding:clamp(20px,5vw,64px);background:linear-gradient(75deg,#3a1430f2 0,#3a1430bf 38%,#3a143000 75%)}
+#jump{position:fixed;right:28px;bottom:36px;width:92px;height:92px;border-radius:50%;border:0;background:var(--gold);color:var(--deep);font:22px system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+#stick{position:fixed;width:110px;height:110px;margin:-55px;border-radius:50%;border:3px solid #ffffff99;pointer-events:none}
+#menu{position:fixed;inset:0;overflow:auto;display:flex;align-items:flex-end;padding:clamp(20px,5vw,64px);background:#16202bb3}
 #menu>div{max-width:520px;margin-top:auto}
-h1{font:clamp(44px,8vw,76px)/.95 "Lilita One",system-ui,sans-serif;margin:0 0 14px;color:var(--gold);text-wrap:balance}
+h1{font:700 40px/1.05 system-ui,sans-serif;margin:0 0 14px;color:var(--gold);text-wrap:balance}
 p{margin:0 0 16px}
 dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 16px;margin:0 0 18px;font-size:15px}
 dt{font-weight:800;color:var(--gold)}dd{margin:0}
 .row{display:flex;gap:12px;flex-wrap:wrap}
-.row button{min-height:50px;padding:0 26px;border:0;border-radius:14px;background:var(--gold);color:var(--deep);font:22px "Lilita One",system-ui,sans-serif;cursor:pointer}
+.row button{min-height:50px;padding:0 26px;border:0;border-radius:14px;background:var(--gold);color:var(--deep);font:22px system-ui,sans-serif;cursor:pointer}
 .row button+button{background:var(--ink)}
 .row button:disabled{opacity:.55;cursor:default}
 button:focus-visible{outline:3px solid #fff;outline-offset:3px}
@@ -33,12 +31,10 @@ button:focus-visible{outline:3px solid #fff;outline-offset:3px}
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="hud" hidden><span id="count"></span><span id="time"></span></div>
 <div id="dot" hidden></div><div id="stick" hidden></div>
 <button id="jump" hidden>Jump</button>
 <div id="menu"><div>
-  <h1 id="title">Knuckle Grove</h1>
-  <p id="blurb">You have no legs. Push off the ground, trees and walls with your hands, and grab all 14 bananas as fast as you can.</p>
+  <h1 id="title">Baseplate</h1>
   <dl id="keys"></dl>
   <div class="row"><button id="play">Play</button><button id="vr" disabled>Enter VR</button></div>
   <p id="note">Loading…</p>
@@ -70,46 +66,25 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 /* ---------- Scene ---------- */
 const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.autoUpdate = false;
 renderer.xr.enabled = true;
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog('#f29a66', 18, 78);
+scene.background = new THREE.Color('#8fc4ea');
 const camera = new THREE.PerspectiveCamera(80, 1, 0.04, 200);
 const rig = new THREE.Group();
 rig.add(camera); scene.add(rig);
 
-scene.add(new THREE.HemisphereLight('#ffd9a8', '#7a4060', 2.6));
-const sun = new THREE.DirectionalLight('#ffe0a0', 3);
-sun.position.set(-30, 32, -24);
-sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, far: 110 });
-sun.shadow.normalBias = 0.08;
+scene.add(new THREE.HemisphereLight('#ffffff', '#9aa3ad', 2.2));
+const sun = new THREE.DirectionalLight('#ffffff', 1.6);
+sun.position.set(-3, 6, 4);
 scene.add(sun);
 
-const sky = new THREE.Mesh(new THREE.SphereGeometry(150, 24, 16), new THREE.ShaderMaterial({
-  side: THREE.BackSide, depthWrite: false, uniforms: { s: { value: sun.position.clone().normalize() } },
-  vertexShader: 'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-  fragmentShader: `varying vec3 d;uniform vec3 s;void main(){vec3 n=normalize(d);
-    vec3 c=mix(vec3(.95,.60,.40),vec3(.42,.20,.45),smoothstep(0.,.8,n.y));
-    float a=dot(n,normalize(vec3(s.x,.42,s.z)));
-    c=mix(c,vec3(1.,.82,.5),smoothstep(.6,1.,a)*.7);c=mix(c,vec3(1.,.95,.75),smoothstep(.985,.988,a));
-    gl_FragColor=vec4(c,1.);}`,
-}));
-scene.add(sky);
-
 const mat = c => new THREE.MeshLambertMaterial({ color: c, flatShading: true });
-const M = { ground: mat('#b5532f'), bark: mat('#6b2f3a'), leafA: mat('#ef7d2d'), leafB: mat('#d9482b'), leafC: mat('#f5a83b'),
-  rock: mat('#80607c'), cliff: mat('#8f4a55'), wood: mat('#a8623c') };
-
 /* ---------- World: every solid is one shape, used for both drawing and collision ---------- */
 const solids = [];
 function solid(kind, a, material, pos, rot = [0, 0, 0]) {
   const geo = kind === 'box' ? new THREE.BoxGeometry(...a) : new THREE.CylinderGeometry(a[0], a[0], a[1], 14);
   const m = new THREE.Mesh(geo, material);
   m.position.set(...pos); m.rotation.set(...rot, 'YXZ');
-  m.castShadow = m.receiveShadow = true;
   scene.add(m);
   const h = kind === 'box' ? V(a[0] / 2, a[1] / 2, a[2] / 2) : V(a[0], a[1] / 2, 0);
   solids.push({ kind, h, c: m.position.clone(), qi: m.quaternion.clone().invert(), R: h.length() });
@@ -117,48 +92,20 @@ function solid(kind, a, material, pos, rot = [0, 0, 0]) {
 const box = (size, m, pos, rot) => solid('box', size, m, pos, rot);
 const cyl = (r, h, m, pos, rot) => solid('cyl', [r, h], m, pos, rot);
 
-let seed = 7;
-const rnd = (a = 0, b = 1) => { seed = (seed * 16807) % 2147483647; return a + (b - a) * seed / 2147483647; };
-
-const ground = new THREE.Mesh(new THREE.CircleGeometry(150, 48).rotateX(-Math.PI / 2), M.ground);
-ground.receiveShadow = true; scene.add(ground);
-
-for (let s = 0; s < 4; s++) for (let i = -3; i <= 3; i++) {       // cliffs around the grove
-  const a = s * Math.PI / 2, h = rnd(9, 14), out = 33 + rnd(-1, 1), x = i * 10;
-  box([10.4, h, 6], M.cliff, [Math.cos(a) * x + Math.sin(a) * out, h / 2 - .1, -Math.sin(a) * x + Math.cos(a) * out], [0, a, 0]);
-}
-// the great tree, with platforms winding up it
-cyl(1.4, 15, M.bark, [0, 7.4, -8]);
-cyl(2.6, .5, M.wood, [2.6, 2.6, -6.6]);
-cyl(2.6, .5, M.wood, [-1.6, 5.4, -5.4]);
-cyl(2.8, .5, M.wood, [-2.8, 8.4, -9.4]);
-cyl(5, 1.3, M.leafA, [2.6, 12.4, -10]);
-cyl(3.4, 1.2, M.leafC, [-1, 15, -9]);
-// other trees: the canopy sits to one side so the bare side of the trunk is a way up
-const leaves = [M.leafA, M.leafB, M.leafC], trees = [
-  [9, 6, .55, 6, 2.2], [-9, 4, .6, 7, 0.6], [-13, -9, .7, 9, 4.2], [12, -14, .6, 8, 5.4], [18, 0, .75, 10, 3], [-20, 12, .7, 9, 1],
-  [6, 17, .6, 7, 1.8], [-6, 19, .7, 10, 5], [22, 16, .7, 8, 3.6], [-23, -4, .6, 7, 0], [-19, -21, .8, 11, .8], [4, -23, .7, 9, 2.6], [23, -21, .8, 11, 4]];
-trees.forEach(([x, z, r, h, a], i) => {
-  const c = 2.1 + r, dx = Math.sin(a), dz = Math.cos(a);
-  cyl(r, h, M.bark, [x, h / 2 - .1, z]);
-  cyl(c, .9, leaves[i % 3], [x + dx * (c - r), h - .9, z + dz * (c - r)], [0, a, 0]);
-  cyl(c * .62, .8, leaves[(i + 1) % 3], [x + dx * (c - r) * 1.25, h - .05, z + dz * (c - r) * 1.25], [0, a, 0]);
-});
-// wall-jump canyon, ramp, fallen log, rocks
-box([1.6, 5.2, 11], M.cliff, [-15.4, 2.5, 1.5]);
-box([1.6, 5.2, 11], M.cliff, [-18.8, 2.5, 1.5]);
-box([4, .6, 9], M.wood, [15, 1.4, 9], [.36, .5, 0]);
-cyl(.55, 9, M.bark, [-3, .5, 9], [0, .5, Math.PI / 2]);
-const rocks = [[4.5, 1, 3, .9], [6.2, -1.5, 2.4, 1.8], [-6, -1, 2.6, 1.1], [-5, -15, 3.2, 2], [15, -7, 3, 1.5], [-12, 14, 3, 1.6], [13, 22, 3.4, 2.4], [-1, 25, 2.6, 1.2], [24, 7, 2.8, 1.8], [-26, 20, 3.4, 2.2], [14, -24, 2.8, 1.4], [-10, -25, 3, 2.6]];
-for (const [x, z, w, h] of rocks) box([w, h, w * .8], M.rock, [x, h / 2 - .1, z], [0, rnd(0, 3), 0]);
-
-{ // grass tufts, decoration only
-  const n = 700, g = new THREE.InstancedMesh(new THREE.ConeGeometry(.05, .3, 4), mat('#e8923a'), n), o = new THREE.Object3D();
-  for (let i = 0; i < n; i++) {
-    o.position.set(rnd(-29, 29), .1, rnd(-29, 29)); o.rotation.set(rnd(-.3, .3), rnd(0, 3), rnd(-.3, .3)); o.scale.setScalar(rnd(.6, 1.6));
-    o.updateMatrix(); g.setMatrixAt(i, o.matrix);
-  }
-  scene.add(g);
+// The baseplate: 100 x 100 m, top at y = 0. Add your own solids below it, for example:
+//   box([4, 2, 4], mat('#c0504d'), [0, 1, 0]);       size, material, centre, optional rotation
+//   cyl(0.6, 6, mat('#7a5230'), [5, 3, 0]);          radius, height, material, centre
+box([100, 1, 100], mat('#8b9199'), [0, -.5, 0]);
+{ // 1 m grid drawn on top of the plate
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#9aa0a8'; g.fillRect(0, 0, 128, 128);
+  g.strokeStyle = '#5d646d'; g.lineWidth = 4; g.strokeRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(100, 100); t.anisotropy = 8;
+  const top = new THREE.Mesh(new THREE.PlaneGeometry(100, 100).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ map: t }));
+  top.position.y = .004;
+  scene.add(top);
 }
 
 /* ---------- Collision: signed distance to the nearest solid ---------- */
@@ -170,9 +117,9 @@ function distTo(s, p) {
   else { x = Math.hypot(lp.x, lp.z) - s.h.x; y = Math.abs(lp.y) - s.h.y; z = -1e9; }
   return Math.hypot(Math.max(x, 0), Math.max(y, 0), Math.max(z, 0)) + Math.min(Math.max(x, y, z), 0);
 }
-let nearest = null;                                   // null means the ground
+let nearest = null;
 function dist(p) {
-  let best = p.y; nearest = null;
+  let best = Infinity; nearest = null;
   for (const s of solids) {
     if (p.distanceTo(s.c) - s.R > best) continue;
     const d = distTo(s, p);
@@ -210,7 +157,7 @@ function sweep(from, delta, r, out, n) {
 const pos = V(), vel = V();        // rig origin and velocity
 let yaw = 0;                       // rig yaw (snap turn in VR)
 const headLocal = V(), head = V();
-const SPAWN = V(1, 1, 14);
+const SPAWN = V(0, 1, 0);
 const makeHand = side => ({ side, local: V(), cur: V(), last: V(), n: V(0, 1, 0), touch: false, was: false, hit: V(), speed: 0, scripted: V(side * .25, -.34, -.45), held: false });
 const hands = [makeHand(-1), makeHand(1)];
 let history = [], grip = T.gripFlat, grounded = false;
@@ -411,18 +358,6 @@ function drawHands(dt) {
   }
 }
 
-/* ---------- Bananas ---------- */
-const bananaGeo = new THREE.TorusGeometry(.2, .062, 7, 10, 2.3).rotateZ(-2.72), tipGeo = new THREE.SphereGeometry(.045, 6, 5);
-const gold = new THREE.MeshLambertMaterial({ color: '#ffd23e', emissive: '#c77a00', emissiveIntensity: .6 }), tip = mat('#5a3418');
-const bananas = [[1, .8, 9], [-9, .7, 9.5], [-6, 1.8, -1], [6.2, 2.5, -1.5], [3.4, 3.7, -6], [-1.8, 6.5, -4.6], [-3.4, 9.5, -9.8],
-  [15, 3.2, 6.9], [-17.1, 1.2, 4], [-17.1, 3.4, 0], [-5, 2.8, -15], [15, 2.2, -7], [13, 3.2, 22], [8.2, 2.4, 6.6]].map(p => {
-  const g = new THREE.Group();
-  g.add(new THREE.Mesh(bananaGeo, gold));
-  for (const a of [-2.72, -.42]) { const t = new THREE.Mesh(tipGeo, tip); t.position.set(Math.cos(a) * .2, Math.sin(a) * .2, 0); g.add(t); }
-  g.position.set(...p); g.userData.y = p[1]; scene.add(g);
-  return g;
-});
-
 /* ---------- Sound and rumble ---------- */
 let audio;
 function tone(type, f0, f1, len, vol, delay = 0) {
@@ -440,77 +375,36 @@ function thump(h, speed) {
 }
 
 /* ---------- Game state ---------- */
-let state = 'menu', clock = 0, best = null, got = 0;
-try { best = +localStorage.getItem('knuckle-best') || null; } catch {}
-const fmt = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
-const coarse = matchMedia('(pointer:coarse)').matches, calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
+let state = 'menu', started = false;
+const coarse = matchMedia('(pointer:coarse)').matches;
 $('keys').innerHTML = (coarse
-  ? [['Left thumb', 'Run. Push into a wall or trunk to climb'], ['Right thumb', 'Look around'], ['Jump', 'Slam both hands. Beside a wall, kick off it']]
-  : [['W A S D', 'Run on your hands. Push into a wall or trunk to climb'], ['Mouse', 'Look around'], ['Space', 'Slam both hands to jump. Beside a wall, kick off it'], ['Hold left / right click', 'Reach out and plant that hand, then look to swing yourself'], ['R', 'Restart']])
-  .concat([['In VR', 'Swing your real arms. Right stick turns, A or X restarts']]).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+  ? [['Left thumb', 'Run. Push into a wall to climb'], ['Right thumb', 'Look around'], ['Jump', 'Slam both hands. Beside a wall, kick off it']]
+  : [['W A S D', 'Run on your hands. Push into a wall to climb'], ['Mouse', 'Look around'], ['Space', 'Slam both hands to jump. Beside a wall, kick off it'], ['Hold left / right click', 'Reach out and plant that hand, then look to swing yourself'], ['R', 'Back to start']])
+  .concat([['In VR', 'Swing your real arms. Right stick turns, A or X goes back to the start']]).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
 
 function restart() {
-  got = 0; clock = 0; state = 'play';
-  for (const b of bananas) b.visible = true;
+  started = true; state = 'play';
   yaw = 0; look.yaw = 0; look.pitch = -.1; jumpT = 9;
-  setHead(SPAWN); hudKey = '';
+  setHead(SPAWN);
 }
 function showUI() {
   const inVR = renderer.xr.isPresenting, playing = state !== 'menu' && !inVR;
   $('menu').hidden = state !== 'menu' || inVR;
-  $('hud').hidden = $('dot').hidden = !playing;
+  $('dot').hidden = !playing;
   $('jump').hidden = !(playing && coarse);
 }
-function toMenu(won) {
+function toMenu() {
   state = 'menu'; keys.clear(); stick.set(0, 0, 0); $('stick').hidden = true; hands.forEach(h => h.held = false);
-  if (won) { $('title').textContent = fmt(clock); $('blurb').textContent = clock === best ? 'All 14 bananas, and your best time yet.' : `All 14 bananas. Your best is ${fmt(best)}.`; }
-  else { $('title').textContent = 'Paused'; $('blurb').textContent = `${got} of ${bananas.length} bananas in ${fmt(clock)}.`; }
-  $('play').textContent = won ? 'Play again' : 'Resume';
+  $('title').textContent = 'Paused'; $('play').textContent = 'Resume';
   document.exitPointerLock?.(); showUI();
 }
-function collect() {
-  for (const b of bananas) {
-    if (!b.visible) continue;
-    if (Math.min(b.position.distanceTo(head), ...hands.map(h => b.position.distanceTo(h.last))) > .5) continue;
-    b.visible = false; got++;
-    tone('triangle', 660, 680, .12, .25); tone('triangle', 990, 1000, .2, .25, .08);
-    hands.forEach(h => h.pad?.hapticActuators?.[0]?.pulse?.(.5, 80));
-    if (got === bananas.length) {
-      if (!best || clock < best) { best = clock; try { localStorage.setItem('knuckle-best', best); } catch {} }
-      [523, 659, 784, 1047].forEach((f, i) => tone('triangle', f, f, .3, .25, .2 + i * .12));
-      state = 'won';
-      if (!renderer.xr.isPresenting) toMenu(true);
-    }
-  }
-}
-
-/* Score panel on the left wrist, for VR */
-const wc = document.createElement('canvas'); wc.width = 256; wc.height = 128;
-const wt = new THREE.CanvasTexture(wc); wt.colorSpace = THREE.SRGBColorSpace;
-const wrist = new THREE.Mesh(new THREE.PlaneGeometry(.16, .08), new THREE.MeshBasicMaterial({ map: wt }));
-wrist.position.set(0, .06, .06); wrist.rotation.x = -.9; wrist.visible = false; hands[0].mesh.add(wrist);
-let hudKey = '';
-function drawHud() {
-  const line = `${got} / ${bananas.length}`, inVR = renderer.xr.isPresenting, t = inVR ? fmt(clock).slice(0, -2) : fmt(clock);
-  if (hudKey === line + t + state) return;
-  hudKey = line + t + state;
-  $('count').textContent = `${line} bananas`; $('time').textContent = t;
-  if (!inVR) return;
-  const g = wc.getContext('2d');
-  g.fillStyle = '#3a1430'; g.fillRect(0, 0, 256, 128);
-  g.textAlign = 'center'; g.fillStyle = '#ffd23e'; g.font = '52px "Lilita One",sans-serif';
-  g.fillText(state === 'won' ? fmt(clock) : line, 128, 56);
-  g.fillStyle = '#fff4dc'; g.font = '34px "Lilita One",sans-serif'; g.fillText(state === 'won' ? 'A to replay' : t, 128, 104);
-  wt.needsUpdate = true;
-}
-
 /* ---------- Input ---------- */
 const canvas = $('c'), drags = new Map();
 const wake = () => { try { audio ??= new AudioContext(); audio.resume(); } catch {} };
 async function lock() { if (coarse) return; try { await canvas.requestPointerLock(); } catch {} }   // refused: drag to look instead
 $('play').onclick = () => {
   wake();
-  if (got === bananas.length || !clock) restart(); else state = 'play';
+  if (!started) restart(); else state = 'play';
   showUI(); lock(); $('play').blur();
 };
 const turnLook = (dx, dy, k) => { look.yaw -= dx * k; look.pitch = clamp(look.pitch - dy * k, -1.5, 1.5); };
@@ -556,13 +450,13 @@ $('vr').onclick = async () => {
   try {
     const s = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'] });
     s.addEventListener('end', () => {
-      wrist.visible = false; yaw = 0; headLocal.set(0, 0, 0); grip = T.gripFlat;
+      yaw = 0; headLocal.set(0, 0, 0); grip = T.gripFlat;
       hands.forEach(h => { h.rot = h.pad = null; h.local.copy(h.scripted); });
-      camera.position.set(0, 0, 0); setHead(head.clone()); toMenu(state === 'won'); resize();
+      camera.position.set(0, 0, 0); setHead(head.clone()); toMenu(); resize();
     });
-    fresh = true; grip = T.gripVR; wrist.visible = true;
+    fresh = true; grip = T.gripVR;
     await renderer.xr.setSession(s);
-    if (got === bananas.length || !clock) restart(); else state = 'play';
+    if (!started) restart(); else state = 'play';
     fresh = true; showUI();
   } catch (e) { vrNote('Could not start VR: ' + e.message); }
 };
@@ -606,27 +500,18 @@ function loop(now, frame) {
   if (ready) {
     if (inVR) step(Math.min(dt, .04));
     else { const n = Math.ceil(dt * 90); for (let i = 0; i < n; i++) { scriptHands(dt / n); step(dt / n); } }
-    if (Math.max(Math.abs(head.x), Math.abs(head.z)) > 38 || head.y < -3) setHead(SPAWN);
-    if (state === 'play') { clock += dt; collect(); }
+    if (head.y < -15) setHead(SPAWN);
   }
   if (inVR) { rig.position.copy(pos); rig.rotation.y = yaw; }
-  else if (state === 'menu' && !clock) {                                  // title shot
-    const a = calm ? .5 : .5 + Math.sin(now / 9000) * .35;
-    rig.position.set(Math.sin(a) * 19, 4.2, -6 + Math.cos(a) * 19); rig.rotation.y = 0;
-    camera.rotation.set(.1, a + .28, 0, 'YXZ');
-  } else { rig.position.copy(pos); rig.rotation.y = 0; camera.position.set(0, 0, 0); camera.rotation.set(look.pitch, look.yaw, 0, 'YXZ'); }
+  else { rig.position.copy(pos); rig.rotation.y = 0; camera.position.set(0, 0, 0); camera.rotation.set(look.pitch, look.yaw, 0, 'YXZ'); }
   rig.updateMatrixWorld();
-  sky.position.copy(rig.position);
-  for (const [i, b] of bananas.entries()) { b.rotation.y = now / 700 + i; b.position.y = b.userData.y + (calm ? 0 : Math.sin(now / 500 + i) * .06); }
   if (ready) drawHands(dt);
-  for (const h of hands) h.mesh.visible = h.arm.visible = inVR || !!clock;
-  drawHud();
+  for (const h of hands) h.mesh.visible = h.arm.visible = inVR || started;
   renderer.render(scene, camera);
 }
 setHead(SPAWN);
-renderer.shadowMap.needsUpdate = true;
 renderer.setAnimationLoop(loop);
-window.game = { T, dist, pos, vel, head, hands, look, keys, setHead, bananas, get state() { return state; }, get got() { return got; } };   // for tinkering in the console
+window.game = { T, dist, pos, vel, head, hands, look, keys, setHead, box, cyl, mat, get state() { return state; } };   // for tinkering in the console
 </script>
 </body>
 </html>
